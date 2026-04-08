@@ -1,12 +1,25 @@
 import pandas as pd
 
-def load_and_process():
-    df = pd.read_csv('data/deliveries_updated_ipl_upto_2025.csv')
 
-    # standardize column names (in case different dataset)
-    df.columns = df.columns.str.lower()
+# LOAD DATA
 
-    # handle column naming differences
+def load_data():
+    deliveries = pd.read_csv('data/deliveries_updated_ipl_upto_2025.csv')
+    matches = pd.read_csv('data/matches_updated_ipl_upto_2025.csv')
+
+    deliveries.columns = deliveries.columns.str.lower()
+    matches.columns = matches.columns.str.lower()
+
+    return deliveries, matches
+
+
+
+# PROCESS DATA + MOMENTUM
+
+def process_data():
+    df, matches = load_data()
+
+    # fix column differences
     if 'runs_total' not in df.columns:
         df['runs_total'] = df['batsman_runs'] + df['extras']
 
@@ -22,13 +35,14 @@ def load_and_process():
     df['is_six'] = (df['runs_batter'] == 6).astype(int)
     df['is_wicket'] = df['wicket_kind'].notna().astype(int)
 
-    # group to over level
+    # over-level aggregation
     over_df = df.groupby(['matchid','inning','over']).agg({
         'runs_total':'sum',
         'is_wicket':'sum',
         'is_dot':'sum',
         'is_four':'sum',
-        'is_six':'sum'
+        'is_six':'sum',
+        'batting_team': 'first'
     }).reset_index()
 
     # momentum formula
@@ -40,20 +54,40 @@ def load_and_process():
         + over_df['is_six'] * 3
     )
 
-    # swing (turning point)
+    # swing
     over_df['prev'] = over_df.groupby(['matchid','inning'])['momentum'].shift(1)
     over_df['swing'] = over_df['momentum'] - over_df['prev']
 
-    return over_df
+    # merge match info
+    merged = over_df.merge(matches, on='matchid', how='left')
+
+    return merged
 
 
 
+# CREATE MATCH LABELS
 
-def load_data():
-    deliveries = pd.read_csv('data/deliveries_updated_ipl_upto_2025.csv')
-    matches = pd.read_csv('data/matches.csv')
+def create_match_labels(df):
 
-    deliveries.columns = deliveries.columns.str.lower()
-    matches.columns = matches.columns.str.lower()
+    team_map = {
+        "Royal Challengers Bangalore": "RCB",
+        "Mumbai Indians": "MI",
+        "Chennai Super Kings": "CSK",
+        "Kolkata Knight Riders": "KKR",
+        "Rajasthan Royals": "RR",
+        "Delhi Capitals": "DC",
+        "Sunrisers Hyderabad": "SRH",
+        "Punjab Kings": "PBKS",
+        "Gujarat Titans": "GT",
+        "Lucknow Super Giants": "LSG"
+    }
 
-    return deliveries, matches
+    df['team1'] = df['team1'].map(team_map).fillna(df['team1'])
+    df['team2'] = df['team2'].map(team_map).fillna(df['team2'])
+
+    df['match_label'] = (
+        "Match " + df['match_number'].astype(str)
+        + ": " + df['team1'] + " vs " + df['team2']
+    )
+
+    return df
